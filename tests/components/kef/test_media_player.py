@@ -107,7 +107,7 @@ async def test_controls(
             is_on=True,
             source="wifi",
             volume=50,
-            is_playing=False,
+            is_playing=True,
             is_muted=False,
         ),
     )
@@ -118,7 +118,9 @@ async def test_controls(
     await entity.async_mute_volume(True)
     await entity.async_mute_volume(False)
     await entity.async_select_source("TV")
+    # Play when already playing: idempotent, no toggle
     await entity.async_media_play()
+    # Pause when playing: toggles
     await entity.async_media_pause()
     await entity.async_media_next_track()
     await entity.async_media_previous_track()
@@ -129,7 +131,9 @@ async def test_controls(
     mock_connector.mute.assert_awaited_once_with()
     mock_connector.unmute.assert_awaited_once_with()
     mock_connector.set_source.assert_awaited_once_with("tv")
-    assert mock_connector.toggle_play_pause.await_count == 2
+    # Only pause toggles (play is no-op since already playing)
+    assert mock_connector.toggle_play_pause.await_count == 1
     mock_connector.next_track.assert_awaited_once_with()
     mock_connector.previous_track.assert_awaited_once_with()
-    assert coordinator.async_request_refresh.await_count == 10
+    # play doesn't refresh since it's a no-op
+    assert coordinator.async_request_refresh.await_count == 9

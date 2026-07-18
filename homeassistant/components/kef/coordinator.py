@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 _LOGGER = logging.getLogger(__name__)
 
-SCAN_INTERVAL = timedelta(seconds=10)
+SCAN_INTERVAL = timedelta(seconds=30)
 
 type KefConfigEntry = ConfigEntry[KefCoordinator]
 
@@ -84,7 +84,12 @@ class KefCoordinator(DataUpdateCoordinator[KefData]):
         return None
 
     async def set_dsp_value(self, path: str, value: dict) -> None:
-        """Set a DSP v2 value."""
+        """Set a DSP v2 value via the speaker's REST API.
+
+        Uses the same setData payload pattern as the library's public methods
+        (set_source, set_volume, etc.) since pykefcontrol does not expose a
+        generic write method.
+        """
         payload = {
             "path": f"settings:/kef/dsp/v2/{path}",
             "roles": "value",

@@ -30,7 +30,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import XIO_SOURCES
+from .const import DEFAULT_SOURCES, DOMAIN as KEF_DOMAIN, MODEL_ALIASES, MODEL_SOURCES, SOUND_MODES
 from .coordinator import KefConfigEntry, KefCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -422,9 +422,15 @@ class KefMediaPlayer(MediaPlayerEntity):
         self._dsp = None
 
 
-SOUND_MODES = ["default", "night", "movie", "music", "game"]
+_SOURCE_REVERSE: dict[str, str] = {v: k for k, v in DEFAULT_SOURCES.items()}
 
-_SOURCE_REVERSE: dict[str, str] = {v: k for k, v in XIO_SOURCES.items()}
+
+def _get_sources_for_model(model: str | None) -> dict[str, str]:
+    """Return the source mapping for a given speaker model."""
+    if model:
+        canonical = MODEL_ALIASES.get(model, model)
+        return MODEL_SOURCES.get(canonical, DEFAULT_SOURCES)
+    return DEFAULT_SOURCES
 
 
 async def async_setup_entry(
@@ -442,7 +448,6 @@ class KefConnectMediaPlayer(CoordinatorEntity[KefCoordinator], MediaPlayerEntity
     _attr_has_entity_name = True
     _attr_name = None
     _attr_icon = "mdi:speaker-wireless"
-    _attr_source_list = list(XIO_SOURCES)
     _attr_sound_mode_list = SOUND_MODES
     _attr_supported_features = (
         MediaPlayerEntityFeature.VOLUME_SET
@@ -465,11 +470,15 @@ class KefConnectMediaPlayer(CoordinatorEntity[KefCoordinator], MediaPlayerEntity
         """Initialize the media player."""
         super().__init__(coordinator)
         assert entry.unique_id is not None
+        model = entry.data.get("model")
+        self._sources = _get_sources_for_model(model)
+        self._source_reverse = {v: k for k, v in self._sources.items()}
+        self._attr_source_list = list(self._sources)
         self._attr_unique_id = entry.unique_id
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.unique_id)},
             manufacturer="KEF",
-            model=entry.data.get("model", "XIO"),
+            model=model or "KEF Speaker",
             name=entry.title,
             connections={(CONNECTION_NETWORK_MAC, entry.unique_id)},
         )
@@ -501,7 +510,7 @@ class KefConnectMediaPlayer(CoordinatorEntity[KefCoordinator], MediaPlayerEntity
     @override
     def source(self) -> str | None:
         """Return the current source."""
-        return _SOURCE_REVERSE.get(self.coordinator.data.source)
+        return self._source_reverse.get(self.coordinator.data.source)
 
     @property
     @override
@@ -595,20 +604,22 @@ class KefConnectMediaPlayer(CoordinatorEntity[KefCoordinator], MediaPlayerEntity
     @override
     async def async_select_source(self, source: str) -> None:
         """Select input source."""
-        await self.coordinator.connector.set_source(XIO_SOURCES[source])
+        await self.coordinator.connector.set_source(self._sources[source])
         await self.coordinator.async_request_refresh()
 
     @override
     async def async_media_play(self) -> None:
         """Send play command."""
-        await self.coordinator.connector.toggle_play_pause()
-        await self.coordinator.async_request_refresh()
+        if not self.coordinator.data.is_playing:
+            await self.coordinator.connector.toggle_play_pause()
+            await self.coordinator.async_request_refresh()
 
     @override
     async def async_media_pause(self) -> None:
         """Send pause command."""
-        await self.coordinator.connector.toggle_play_pause()
-        await self.coordinator.async_request_refresh()
+        if self.coordinator.data.is_playing:
+            await self.coordinator.connector.toggle_play_pause()
+            await self.coordinator.async_request_refresh()
 
     @override
     async def async_media_next_track(self) -> None:

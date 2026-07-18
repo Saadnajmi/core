@@ -31,14 +31,12 @@ SENSORS: tuple[KefSensorEntityDescription, ...] = (
     KefSensorEntityDescription(
         key="audio_codec",
         translation_key="audio_codec",
-        name="Audio codec",
         icon="mdi:surround-sound",
         value_fn=lambda data: data.audio_codec,
     ),
     KefSensorEntityDescription(
         key="sample_rate",
         translation_key="sample_rate",
-        name="Sample rate",
         icon="mdi:sine-wave",
         native_unit_of_measurement=UnitOfFrequency.HERTZ,
         state_class=SensorStateClass.MEASUREMENT,
@@ -47,7 +45,6 @@ SENSORS: tuple[KefSensorEntityDescription, ...] = (
     KefSensorEntityDescription(
         key="audio_channels",
         translation_key="audio_channels",
-        name="Audio channels",
         icon="mdi:surround-sound",
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: data.audio_channels,
@@ -55,7 +52,6 @@ SENSORS: tuple[KefSensorEntityDescription, ...] = (
     KefSensorEntityDescription(
         key="wifi_signal",
         translation_key="wifi_signal",
-        name="WiFi signal",
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         state_class=SensorStateClass.MEASUREMENT,
@@ -65,7 +61,6 @@ SENSORS: tuple[KefSensorEntityDescription, ...] = (
     KefSensorEntityDescription(
         key="wifi_ssid",
         translation_key="wifi_ssid",
-        name="WiFi SSID",
         icon="mdi:wifi",
         entity_registry_enabled_default=False,
         value_fn=lambda data: data.wifi_ssid,
@@ -73,7 +68,6 @@ SENSORS: tuple[KefSensorEntityDescription, ...] = (
     KefSensorEntityDescription(
         key="wifi_frequency",
         translation_key="wifi_frequency",
-        name="WiFi frequency",
         icon="mdi:wifi",
         native_unit_of_measurement=UnitOfFrequency.MEGAHERTZ,
         entity_registry_enabled_default=False,
@@ -82,7 +76,6 @@ SENSORS: tuple[KefSensorEntityDescription, ...] = (
     KefSensorEntityDescription(
         key="media_service",
         translation_key="media_service",
-        name="Media service",
         icon="mdi:music-box",
         value_fn=lambda data: data.media_service,
     ),
