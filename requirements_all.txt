@@ -314,9 +314,6 @@ aiokafka==0.10.0
 # homeassistant.components.karakeep
 aiokarakeep==0.3.0
 
-# homeassistant.components.kef
-aiokef==0.2.16
-
 # homeassistant.components.rehlko
 aiokem==1.0.1
 
@@ -1105,7 +1102,6 @@ georss-ign-sismologia-client==0.8
 georss-qld-bushfire-alert-client==0.8
 
 # homeassistant.components.dlna_dmr
-# homeassistant.components.kef
 # homeassistant.components.nmap_tracker
 # homeassistant.components.samsungtv
 # homeassistant.components.upnp
@@ -2301,9 +2297,6 @@ pyjvcprojector==2.0.6
 
 # homeassistant.components.kaleidescape
 pykaleidescape==1.1.6
-
-# homeassistant.components.kef
-pykefcontrol==0.9.3
 
 # homeassistant.components.kira
 pykira==0.1.1

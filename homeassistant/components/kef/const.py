@@ -2,8 +2,6 @@
 
 DOMAIN = "kef"
 
-# Per-model source mappings: friendly name → raw protocol token.
-# pykefcontrol tokens: wifi, bluetooth, tv, optic, coaxial, analog, usb
 MODEL_SOURCES: dict[str, dict[str, str]] = {
     "XIO": {
         "Wifi": "wifi",
@@ -44,7 +42,6 @@ MODEL_SOURCES: dict[str, dict[str, str]] = {
     },
 }
 
-# Fallback for unknown models
 DEFAULT_SOURCES: dict[str, str] = {
     "Wifi": "wifi",
     "Bluetooth": "bluetooth",
@@ -55,7 +52,6 @@ DEFAULT_SOURCES: dict[str, str] = {
     "USB": "usb",
 }
 
-# Model aliases used by pykefcontrol
 MODEL_ALIASES: dict[str, str] = {
     "LS50W2": "LS50WII",
     "LSX2": "LSXII",

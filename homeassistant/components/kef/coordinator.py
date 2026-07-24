@@ -1,33 +1,33 @@
-"""DataUpdateCoordinator for the KEF integration."""
+"""Data coordinator for the KEF integration."""
 
-from dataclasses import dataclass
-from datetime import timedelta
+import asyncio
+from dataclasses import asdict, dataclass, replace
 import logging
-from typing import override
-
-import aiohttp
-from pykefcontrol.kef_connector import KefAsyncConnector
+from typing import Any, override
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .kef_client import KefClient, KefConnectionError, KefDeviceInfo
+
 _LOGGER = logging.getLogger(__name__)
 
-SCAN_INTERVAL = timedelta(seconds=30)
+_EVENT_SOURCE = "settings:/kef/play/physicalSource"
+_EVENT_SPEAKER_STATUS = "settings:/kef/host/speakerStatus"
+_EVENT_MUTE = "settings:/mediaPlayer/mute"
+_EVENT_PLAYER = "player:player/data"
+_EVENT_VOLUME = "player:volume"
 
-type KefConfigEntry = ConfigEntry[KefCoordinator]
 
-
-@dataclass
+@dataclass(frozen=True)
 class KefData:
-    """Data from a KEF speaker update."""
+    """Combined KEF speaker, DSP, and network state."""
 
-    is_on: bool
     source: str
     volume: int
-    is_playing: bool
     is_muted: bool
+    is_playing: bool
     media_title: str | None = None
     media_artist: str | None = None
     media_album: str | None = None
@@ -36,9 +36,6 @@ class KefData:
     audio_codec: str | None = None
     sample_rate: int | None = None
     audio_channels: int | None = None
-    wifi_ssid: str | None = None
-    wifi_signal: int | None = None
-    wifi_frequency: int | None = None
     sound_profile: str | None = None
     profile_name: str | None = None
     dialogue_mode: bool = False
@@ -48,173 +45,128 @@ class KefData:
     sub_out: bool = False
     sub_gain: int = 0
     treble: float = 0.0
+    wifi_signal: int | None = None
+    wifi_ssid: str | None = None
 
 
 class KefCoordinator(DataUpdateCoordinator[KefData]):
-    """KEF speaker data update coordinator."""
+    """Coordinate KEF state updates."""
 
-    config_entry: KefConfigEntry
+    config_entry: ConfigEntry
 
     def __init__(
         self,
         hass: HomeAssistant,
-        config_entry: KefConfigEntry,
-        connector: KefAsyncConnector,
+        config_entry: ConfigEntry,
+        client: KefClient,
+        device_info: KefDeviceInfo,
     ) -> None:
         """Initialize the coordinator."""
+        self.client = client
+        self.device_info = device_info
         super().__init__(
             hass,
-            _LOGGER,
+            logger=_LOGGER,
             config_entry=config_entry,
-            name=f"KEF {config_entry.title}",
-            update_interval=SCAN_INTERVAL,
+            name=device_info.speaker_name,
         )
-        self.connector = connector
 
-    async def _get_dsp_value(self, name: str) -> dict | None:
-        """Get a DSP v2 value by path."""
+    @override
+    async def _async_setup(self) -> None:
         try:
-            result = await self.connector.get_request(
-                f"settings:/kef/dsp/v2/{name}"
-            )
-            if result and result[0] is not None:
-                return result[0]
-        except (IndexError, KeyError, TypeError):
-            pass
-        return None
+            self.async_set_updated_data(await self._async_fetch_data())
+        except KefConnectionError as err:
+            raise UpdateFailed(f"Unable to fetch KEF state: {err}") from err
 
-    async def set_dsp_value(self, path: str, value: dict) -> None:
-        """Set a DSP v2 value via the speaker's REST API.
+        task = self.hass.async_create_background_task(
+            self._async_poll_events(),
+            name=f"kef.poll_events_{self.device_info.mac_address}",
+        )
 
-        Uses the same setData payload pattern as the library's public methods
-        (set_source, set_volume, etc.) since pykefcontrol does not expose a
-        generic write method.
-        """
-        payload = {
-            "path": f"settings:/kef/dsp/v2/{path}",
-            "roles": "value",
-            "value": value,
-        }
-        await self.connector._set_data(payload)
+        def cancel_polling() -> None:
+            task.cancel()
+
+        self.config_entry.async_on_unload(cancel_polling)
 
     @override
     async def _async_update_data(self) -> KefData:
-        """Fetch data from the KEF speaker."""
-        try:
-            source = await self.connector.source
-            volume = await self.connector.volume
-            is_on = source != "standby"
-            is_playing = False
-            is_muted = False
-            media_title = None
-            media_artist = None
-            media_album = None
-            media_image_url = None
-            media_service = None
-            audio_codec = None
-            sample_rate = None
-            audio_channels = None
-            wifi_ssid = None
-            wifi_signal = None
-            wifi_frequency = None
-            sound_profile = None
-            profile_name = None
-            dialogue_mode = False
-            bass_extension = None
-            wall_mode = False
-            desk_mode = False
-            sub_out = False
-            sub_gain = 0
-            treble = 0.0
+        return self.data
 
-            # Get mute status
-            mute_data = await self.connector.get_request(
-                "settings:/mediaPlayer/mute"
-            )
-            if mute_data:
-                is_muted = mute_data[0].get("bool_", False)
-
-            if is_on:
-                is_playing = await self.connector.is_playing
-
-                # Song info
-                song_info = await self.connector.get_song_information()
-                media_title = song_info.get("title")
-                media_artist = song_info.get("artist")
-                media_album = song_info.get("album")
-                media_image_url = song_info.get("cover_url")
-                media_service = song_info.get("service_id")
-
-                # Audio codec info
-                codec_info = await self.connector.get_audio_codec_information()
-                audio_codec = codec_info.get("codec")
-                sample_rate = codec_info.get("sampleFrequency")
-                audio_channels = codec_info.get("nrAudioChannels")
-
-            # DSP / sound profile data
-            sp = await self._get_dsp_value("soundProfile")
-            if sp:
-                sound_profile = sp.get("string_")
-            pn = await self._get_dsp_value("profileName")
-            if pn:
-                profile_name = pn.get("string_") or None
-            dm = await self._get_dsp_value("dialogueMode")
-            if dm:
-                dialogue_mode = dm.get("bool_", False)
-            be = await self._get_dsp_value("bassExtension")
-            if be:
-                bass_extension = be.get("string_")
-            wm = await self._get_dsp_value("wallMode")
-            if wm:
-                wall_mode = wm.get("bool_", False)
-            dkm = await self._get_dsp_value("deskMode")
-            if dkm:
-                desk_mode = dkm.get("bool_", False)
-            so = await self._get_dsp_value("subwooferOut")
-            if so:
-                sub_out = so.get("bool_", False)
-            sg = await self._get_dsp_value("subwooferGain")
-            if sg:
-                sub_gain = sg.get("i32_", 0)
-            tr = await self._get_dsp_value("trebleAmount")
-            if tr:
-                treble = tr.get("double_", 0.0)
-
-            # WiFi info
-            wifi_info = await self.connector.get_wifi_information()
-            wifi_ssid = wifi_info.get("ssid")
-            wifi_signal = wifi_info.get("signalLevel")
-            wifi_frequency = wifi_info.get("frequency")
-
-        except (aiohttp.ClientError, TimeoutError, IndexError, KeyError) as err:
-            raise UpdateFailed(
-                f"Error communicating with KEF speaker: {err}"
-            ) from err
-
-        return KefData(
-            is_on=is_on,
-            source=source,
-            volume=volume,
-            is_playing=is_playing,
-            is_muted=is_muted,
-            media_title=media_title,
-            media_artist=media_artist,
-            media_album=media_album,
-            media_image_url=media_image_url,
-            media_service=media_service,
-            audio_codec=audio_codec,
-            sample_rate=sample_rate,
-            audio_channels=audio_channels,
-            wifi_ssid=wifi_ssid,
-            wifi_signal=wifi_signal,
-            wifi_frequency=wifi_frequency,
-            sound_profile=sound_profile,
-            profile_name=profile_name,
-            dialogue_mode=dialogue_mode,
-            bass_extension=bass_extension,
-            wall_mode=wall_mode,
-            desk_mode=desk_mode,
-            sub_out=sub_out,
-            sub_gain=sub_gain,
-            treble=treble,
+    async def _async_fetch_data(self) -> KefData:
+        state, dsp, wifi = await asyncio.gather(
+            self.client.get_state(),
+            self.client.get_dsp_state(),
+            self.client.get_wifi_info(),
         )
+        return KefData(
+            **asdict(state),
+            **asdict(dsp),
+            wifi_signal=wifi.get("signal"),
+            wifi_ssid=wifi.get("ssid"),
+        )
+
+    async def _async_poll_events(self) -> None:
+        """Continuously poll the speaker event queue."""
+        while True:
+            try:
+                await self.client.subscribe_events()
+                poll_count = 0
+                while True:
+                    events = await self.client.poll_events(timeout=10)
+                    poll_count += 1
+                    if events:
+                        self.async_set_updated_data(
+                            self._apply_events(self.data, events)
+                        )
+                    else:
+                        await asyncio.sleep(1)
+
+                    if poll_count >= 5:
+                        self.async_set_updated_data(await self._async_fetch_data())
+                        poll_count = 0
+            except KefConnectionError as err:
+                self.async_set_update_error(err)
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                return
+
+    def _apply_events(self, data: KefData, events: dict[str, Any]) -> KefData:
+        """Apply incremental event data to the current state."""
+        updates: dict[str, Any] = {}
+
+        if (volume := events.get(_EVENT_VOLUME)) is not None:
+            updates["volume"] = volume.get("i32_", data.volume)
+        if (mute := events.get(_EVENT_MUTE)) is not None:
+            updates["is_muted"] = mute.get("bool_", data.is_muted)
+        if (source := events.get(_EVENT_SOURCE)) is not None:
+            updates["source"] = source.get("kefPhysicalSource", data.source)
+        if (status := events.get(_EVENT_SPEAKER_STATUS)) is not None:
+            speaker_status = status.get(
+                "kefSpeakerStatus", status.get("string_", status.get("status"))
+            )
+            if speaker_status in {"standby", "powerOff", "off"}:
+                updates["source"] = "standby"
+                updates["is_playing"] = False
+        if (player := events.get(_EVENT_PLAYER)) is not None:
+            updates.update(_parse_player_data(player))
+
+        return replace(data, **updates)
+
+
+def _parse_player_data(player: dict[str, Any]) -> dict[str, Any]:
+    """Parse a player event into coordinator fields."""
+    track_roles = player.get("trackRoles", {})
+    media_data = track_roles.get("mediaData", {})
+    metadata = media_data.get("metaData", {})
+    active_resource = media_data.get("activeResource", {})
+    return {
+        "is_playing": player.get("state") == "playing",
+        "media_title": track_roles.get("title"),
+        "media_artist": metadata.get("artist"),
+        "media_album": metadata.get("album"),
+        "media_image_url": track_roles.get("icon"),
+        "media_service": metadata.get("serviceID"),
+        "audio_codec": active_resource.get("codec"),
+        "sample_rate": active_resource.get("sampleFrequency"),
+        "audio_channels": active_resource.get("nrAudioChannels"),
+    }

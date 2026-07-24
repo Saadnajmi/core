@@ -393,6 +393,7 @@ FLOWS = {
         "kaleidescape",
         "karakeep",
         "keenetic_ndms2",
+        "kef",
         "kegtron",
         "keymitt_ble",
         "kiosker",

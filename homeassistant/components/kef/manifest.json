@@ -5,8 +5,7 @@
   "config_flow": true,
   "documentation": "https://www.home-assistant.io/integrations/kef",
   "integration_type": "device",
-  "iot_class": "local_polling",
-  "loggers": ["aiokef", "pykefcontrol", "tenacity"],
-  "quality_scale": "legacy",
-  "requirements": ["aiokef==0.2.16", "getmac==0.9.5", "pykefcontrol==0.9.3"]
+  "iot_class": "local_push",
+  "loggers": ["homeassistant.components.kef"],
+  "quality_scale": "silver"
 }

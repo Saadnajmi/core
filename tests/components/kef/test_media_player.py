@@ -1,139 +1,185 @@
 """Tests for the KEF media player."""
 
-from unittest.mock import AsyncMock
+from dataclasses import replace
 
 import pytest
 
-from homeassistant.components.kef.coordinator import KefCoordinator, KefData
-from homeassistant.components.kef.media_player import KefConnectMediaPlayer
-from homeassistant.components.media_player import MediaPlayerState
+from homeassistant.components.kef.kef_client import KefSpeakerState
+from homeassistant.components.media_player import (
+    ATTR_INPUT_SOURCE,
+    ATTR_MEDIA_ALBUM_NAME,
+    ATTR_MEDIA_ARTIST,
+    ATTR_MEDIA_TITLE,
+    ATTR_MEDIA_VOLUME_LEVEL,
+    ATTR_MEDIA_VOLUME_MUTED,
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+    SERVICE_MEDIA_NEXT_TRACK,
+    SERVICE_MEDIA_PAUSE,
+    SERVICE_MEDIA_PLAY,
+    SERVICE_MEDIA_PREVIOUS_TRACK,
+    SERVICE_SELECT_SOURCE,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    SERVICE_VOLUME_MUTE,
+    SERVICE_VOLUME_SET,
+)
+from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_PLAYING
 from homeassistant.core import HomeAssistant
 
-from .conftest import FakeKefConnector
+from .conftest import FakeKefClient
 
 from tests.common import MockConfigEntry
 
-
-def create_entity(
-    hass: HomeAssistant,
-    mock_connector: FakeKefConnector,
-    mock_config_entry: MockConfigEntry,
-    data: KefData,
-) -> tuple[KefConnectMediaPlayer, KefCoordinator]:
-    """Create a KEF media player with coordinator data."""
-    coordinator = KefCoordinator(hass, mock_config_entry, mock_connector)
-    coordinator.async_set_updated_data(data)
-    coordinator.async_request_refresh = AsyncMock()
-    return KefConnectMediaPlayer(coordinator, mock_config_entry), coordinator
+ENTITY_ID = "media_player.xio_test"
 
 
 @pytest.mark.parametrize(
-    ("is_on", "is_playing", "expected_state"),
+    ("speaker_state", "expected_state"),
     [
-        (False, False, MediaPlayerState.OFF),
-        (True, False, MediaPlayerState.ON),
-        (True, True, MediaPlayerState.PLAYING),
+        (
+            KefSpeakerState(
+                source="standby",
+                volume=35,
+                is_muted=False,
+                is_playing=False,
+            ),
+            STATE_OFF,
+        ),
+        (
+            KefSpeakerState(
+                source="wifi",
+                volume=35,
+                is_muted=False,
+                is_playing=False,
+            ),
+            STATE_ON,
+        ),
+        (
+            KefSpeakerState(
+                source="wifi",
+                volume=35,
+                is_muted=False,
+                is_playing=True,
+            ),
+            STATE_PLAYING,
+        ),
     ],
 )
-def test_states(
+async def test_state_mapping(
     hass: HomeAssistant,
-    mock_connector: FakeKefConnector,
+    mock_client: FakeKefClient,
     mock_config_entry: MockConfigEntry,
-    is_on: bool,
-    is_playing: bool,
-    expected_state: MediaPlayerState,
+    speaker_state: KefSpeakerState,
+    expected_state: str,
 ) -> None:
-    """Test media player states."""
-    entity, _ = create_entity(
-        hass,
-        mock_connector,
-        mock_config_entry,
-        KefData(
-            is_on=is_on,
-            source="wifi",
-            volume=50,
-            is_playing=is_playing,
-            is_muted=False,
-        ),
-    )
+    """Test media player state mapping."""
+    mock_client.state = speaker_state
+    mock_config_entry.add_to_hass(hass)
 
-    assert entity.state is expected_state
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == expected_state
 
 
-def test_volume_source_and_media(
+async def test_media_player_attributes(
     hass: HomeAssistant,
-    mock_connector: FakeKefConnector,
+    mock_client: FakeKefClient,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test volume, source, and media properties."""
-    entity, _ = create_entity(
-        hass,
-        mock_connector,
-        mock_config_entry,
-        KefData(
-            is_on=True,
-            source="wifi",
-            volume=50,
-            is_playing=True,
-            is_muted=False,
-            media_title="Song",
-            media_artist="Artist",
-            media_album="Album",
-            media_image_url="https://example.com/cover.jpg",
-        ),
-    )
+    """Test media player attributes."""
+    mock_config_entry.add_to_hass(hass)
 
-    assert entity.volume_level == 0.5
-    assert not entity.is_volume_muted
-    assert entity.source == "Wifi"
-    assert entity.source_list == ["Wifi", "Bluetooth", "TV", "Optical"]
-    assert entity.media_title == "Song"
-    assert entity.media_artist == "Artist"
-    assert entity.media_album_name == "Album"
-    assert entity.media_image_url == "https://example.com/cover.jpg"
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.35
+    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[ATTR_INPUT_SOURCE] == "Wifi"
+    assert state.attributes[ATTR_MEDIA_TITLE] == "Test track"
+    assert state.attributes[ATTR_MEDIA_ARTIST] == "Test artist"
+    assert state.attributes[ATTR_MEDIA_ALBUM_NAME] == "Test album"
+    assert state.attributes["sound_profile"] == "default"
 
 
-async def test_controls(
+async def test_media_player_controls(
     hass: HomeAssistant,
-    mock_connector: FakeKefConnector,
+    mock_client: FakeKefClient,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test media player controls."""
-    entity, coordinator = create_entity(
-        hass,
-        mock_connector,
-        mock_config_entry,
-        KefData(
-            is_on=True,
-            source="wifi",
-            volume=50,
-            is_playing=True,
-            is_muted=False,
-        ),
+    """Test media player controls through Home Assistant services."""
+    mock_client.state = replace(mock_client.state, is_playing=False)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_VOLUME_SET,
+        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_LEVEL: 0.42},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_VOLUME_MUTE,
+        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: True},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_SELECT_SOURCE,
+        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Bluetooth"},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_MEDIA_PLAY,
+        {ATTR_ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_MEDIA_NEXT_TRACK,
+        {ATTR_ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_MEDIA_PREVIOUS_TRACK,
+        {ATTR_ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
 
-    await entity.async_turn_on()
-    await entity.async_turn_off()
-    await entity.async_set_volume_level(0.42)
-    await entity.async_mute_volume(True)
-    await entity.async_mute_volume(False)
-    await entity.async_select_source("TV")
-    # Play when already playing: idempotent, no toggle
-    await entity.async_media_play()
-    # Pause when playing: toggles
-    await entity.async_media_pause()
-    await entity.async_media_next_track()
-    await entity.async_media_previous_track()
+    coordinator = mock_config_entry.runtime_data.coordinator
+    coordinator.async_set_updated_data(replace(coordinator.data, is_playing=True))
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        SERVICE_MEDIA_PAUSE,
+        {ATTR_ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
 
-    mock_connector.power_on.assert_awaited_once_with()
-    mock_connector.shutdown.assert_awaited_once_with()
-    mock_connector.set_volume.assert_awaited_once_with(42)
-    mock_connector.mute.assert_awaited_once_with()
-    mock_connector.unmute.assert_awaited_once_with()
-    mock_connector.set_source.assert_awaited_once_with("tv")
-    # Only pause toggles (play is no-op since already playing)
-    assert mock_connector.toggle_play_pause.await_count == 1
-    mock_connector.next_track.assert_awaited_once_with()
-    mock_connector.previous_track.assert_awaited_once_with()
-    # play doesn't refresh since it's a no-op
-    assert coordinator.async_request_refresh.await_count == 9
+    mock_client.power_on.assert_awaited_once()
+    mock_client.power_off.assert_awaited_once()
+    mock_client.set_volume.assert_awaited_once_with(42)
+    mock_client.set_mute.assert_awaited_once_with(True)
+    mock_client.set_source.assert_awaited_once_with("bluetooth")
+    assert mock_client.play_pause.await_count == 2
+    mock_client.next_track.assert_awaited_once()
+    mock_client.previous_track.assert_awaited_once()

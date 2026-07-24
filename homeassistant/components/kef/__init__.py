@@ -1,35 +1,44 @@
-"""The KEF Wireless Speakers component."""
+"""The KEF integration."""
 
-import aiohttp
-from pykefcontrol.kef_connector import KefAsyncConnector
+from dataclasses import dataclass
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers import aiohttp_client
 
-from .coordinator import KefConfigEntry, KefCoordinator
+from . import kef_client
+from .coordinator import KefCoordinator
+from .kef_client import KefClient, KefConnectionError
 
 PLATFORMS = [Platform.MEDIA_PLAYER, Platform.SENSOR]
 
 
+@dataclass
+class KefRuntimeData:
+    """Runtime data for a KEF config entry."""
+
+    client: KefClient
+    coordinator: KefCoordinator
+
+
+type KefConfigEntry = ConfigEntry[KefRuntimeData]
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: KefConfigEntry) -> bool:
     """Set up KEF from a config entry."""
-    host = entry.data[CONF_HOST]
-    model = entry.data.get("model")
-    session = async_get_clientsession(hass)
-    connector = KefAsyncConnector(host, session=session, model=model)
-
+    client = kef_client.KefClient(
+        entry.data[CONF_HOST], aiohttp_client.async_get_clientsession(hass)
+    )
     try:
-        await connector.mac_address
-    except (aiohttp.ClientError, TimeoutError, IndexError, KeyError) as err:
-        raise ConfigEntryNotReady(f"Cannot connect to KEF speaker at {host}") from err
-
-    coordinator = KefCoordinator(hass, entry, connector)
+        device_info = await client.get_device_info()
+    except KefConnectionError as err:
+        raise ConfigEntryNotReady from err
+    coordinator = KefCoordinator(hass, entry, client, device_info)
     await coordinator.async_config_entry_first_refresh()
 
-    entry.runtime_data = coordinator
-
+    entry.runtime_data = KefRuntimeData(client, coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
